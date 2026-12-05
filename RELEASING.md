@@ -101,5 +101,19 @@ required for AMO review.
   extension ID is the 32-letter string in the store URL
   (`oldcmmikbakmkmikgikndeekekdihgnf`). Copy the publisher ID while the
   publisher that owns the item ("Sweet Post") is selected in the dashboard.
+- `Upload failed: Forbidden ... Please read and accept our Firefox Add-on
+  Distribution Agreement`: the AMO account that owns the API key has not
+  accepted the current agreement. Sign in and accept it at
+  https://addons.mozilla.org/en-US/developers/addon/api/key/, then re-run
+  the failed job. Seen on the 2026.3 release.
+- `Your submission does not meet the requirements to be published in the
+  store. Check the Developer Dashboard`: the zip was uploaded but the
+  dashboard is blocking submission. This happens when the manifest gains
+  a permission that has no justification yet; the 2026.3 release added
+  `host_permissions` for artic.edu and `declarativeNetRequestWithHostAccess`.
+  Open the item in the Developer Dashboard, fill in the Privacy practices
+  tab (a justification for each permission and host permission, and the
+  data-use certification), then either submit for review from the
+  dashboard or re-run the failed job.
 - A failed store job can be re-run alone without a new tag or version
   bump, as long as the version hasn't been accepted by that store yet.
