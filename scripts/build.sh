@@ -31,6 +31,7 @@ SHIPPED_FILES=(
     icon16.png
     icon48.png
     icon128.png
+    rules/aic-headers.json
 )
 
 VERSION=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
@@ -44,7 +45,8 @@ for f in "${SHIPPED_FILES[@]}"; do
         echo "error: shipped file missing: $f" >&2
         exit 1
     fi
-    cp "$f" dist/unpacked/
+    mkdir -p "dist/unpacked/$(dirname "$f")"
+    cp "$f" "dist/unpacked/$f"
 done
 
 # Sanity check: every local file referenced from HTML/manifest must ship.

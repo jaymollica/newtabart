@@ -3,9 +3,7 @@
 
 const defaultSettings = {
     enableWhitney: true,
-    // Off by default: AIC images are currently blocked by Cloudflare and often
-    // fail to load (art-institute-of-chicago/data-aggregator#157).
-    enableAIC: false,
+    enableAIC: true,
     enableCleveland: true,
     enableMet: true,
     enableWikimedia: false,
@@ -64,6 +62,28 @@ document.querySelectorAll('input[name="darkMode"]').forEach(radio => {
         saveSettings();
         applyDarkMode(radio.value);
     });
+});
+
+// AIC requests only get past the museum's Cloudflare challenge with an
+// identifying header, which needs the artic.edu host permissions from the
+// manifest. Chrome grants those at install; Firefox treats them as optional,
+// so ask when the user switches the source on. Must run from a user gesture.
+const AIC_ORIGINS = ['https://api.artic.edu/*', 'https://www.artic.edu/*'];
+
+function ensureAICPermission() {
+    if (!browserAPI.permissions || !browserAPI.permissions.request) return;
+    try {
+        const result = browserAPI.permissions.request({ origins: AIC_ORIGINS });
+        if (result && typeof result.then === 'function') {
+            result.catch((error) => console.warn('AIC permission request failed:', error));
+        }
+    } catch (error) {
+        console.warn('AIC permission request failed:', error);
+    }
+}
+
+document.getElementById('enableAIC').addEventListener('change', (event) => {
+    if (event.target.checked) ensureAICPermission();
 });
 
 function saveSettings() {

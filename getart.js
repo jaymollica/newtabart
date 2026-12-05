@@ -115,10 +115,7 @@ class MuseumArtApp {
         return new Promise((resolve) => {
             const defaultSettings = {
                 enableWhitney: true,
-                // AIC images are currently gated by Cloudflare and often fail to
-                // load (art-institute-of-chicago/data-aggregator#157), so it's
-                // off by default until that's resolved upstream.
-                enableAIC: false,
+                enableAIC: true,
                 enableCleveland: true,
                 enableMet: true,
                 enableWikimedia: false,
@@ -504,7 +501,10 @@ class Museum {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
-            const response = await fetch(url, { signal: controller.signal });
+            const response = await fetch(url, {
+                signal: controller.signal,
+                headers: this.requestHeaders || {}
+            });
             if (!response.ok) {
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
@@ -609,15 +609,26 @@ class WhitneyMuseum extends Museum {
     }
 }
 
+// AIC fronts both its API and its IIIF image server with a Cloudflare bot
+// challenge that answers plain requests with HTTP 403 (see
+// art-institute-of-chicago/data-aggregator#157). Requests that carry the
+// AIC-User-Agent header their docs ask for are let through, so we send it
+// on API fetches here and on image loads via the declarativeNetRequest
+// rule in rules/aic-headers.json (an <img> can't set headers itself).
+// Both need the artic.edu host permissions in the manifest: without them
+// the custom header triggers a CORS preflight, which the challenge blocks.
 class ArtInstituteChicago extends Museum {
+    static USER_AGENT = 'New Tab New Art (https://sweetpost.art)';
+
     constructor() {
         super({
             museum: "Art Institute of Chicago",
             shortname: "aic",
             endPoint: "https://api.artic.edu/api/v1/artworks/",
             docs: "https://api.artic.edu/docs/",
-            maxInt: "125841",
-            maxPage: "10487"
+            // Total artworks reported by the API's pagination (Dec 2026).
+            maxInt: "133419",
+            requestHeaders: { 'AIC-User-Agent': ArtInstituteChicago.USER_AGENT }
         });
     }
 
