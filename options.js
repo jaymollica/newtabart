@@ -86,6 +86,31 @@ document.getElementById('enableAIC').addEventListener('change', (event) => {
     if (event.target.checked) ensureAICPermission();
 });
 
+// Version and release date. The version comes from the manifest; the date
+// is written to release.json by scripts/build.sh and is absent when the
+// extension is loaded unpacked from the source tree.
+async function showAbout() {
+    const about = document.getElementById('about');
+    const version = browserAPI.runtime.getManifest().version;
+    let text = `Version ${version}`;
+    try {
+        const response = await fetch(browserAPI.runtime.getURL('release.json'));
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const release = await response.json();
+        if (release.version === version && /^\d{4}-\d{2}-\d{2}$/.test(release.date || '')) {
+            const date = new Date(`${release.date}T00:00:00Z`);
+            const formatted = date.toLocaleDateString(undefined, {
+                year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC'
+            });
+            text += ` · Released ${formatted}`;
+        }
+    } catch (error) {
+        text += ' · Development build';
+    }
+    about.textContent = text;
+}
+showAbout();
+
 function saveSettings() {
     const settings = {
         enableWhitney: document.getElementById('enableWhitney').checked,

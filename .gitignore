@@ -9,3 +9,6 @@ Archive.zip
 dist/
 web-ext-artifacts/
 node_modules/
+
+# Chrome writes this next to manifest.json when the source tree is loaded unpacked
+_metadata/

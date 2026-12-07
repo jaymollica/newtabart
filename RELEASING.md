@@ -32,6 +32,14 @@ To build and lint without submitting, run the workflow by hand from the
 Actions tab (workflow_dispatch) and leave "publish" unchecked. Locally,
 `scripts/build.sh` produces the same zip in `dist/`.
 
+## Release date stamp
+
+`scripts/build.sh` writes `release.json` (version and date) into the built
+extension; the settings page shows it as "Version X · Released <date>". The
+date is the date of the commit being built, so it is the tagged commit's
+date on a release. It is generated, not checked in: an unpacked load of the
+source tree shows "Development build" instead.
+
 ## Adding shipped files
 
 The build uses an explicit file list in `scripts/build.sh`. Add any new

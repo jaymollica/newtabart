@@ -49,6 +49,12 @@ for f in "${SHIPPED_FILES[@]}"; do
     cp "$f" "dist/unpacked/$f"
 done
 
+# Stamp the build with its version and release date for the settings page.
+# The date is the tagged commit's date so rebuilding the same commit gives
+# the same stamp; outside a git checkout it falls back to today.
+RELEASE_DATE=$(git log -1 --format=%cs 2>/dev/null || date -u +%Y-%m-%d)
+printf '{\n  "version": "%s",\n  "date": "%s"\n}\n' "$VERSION" "$RELEASE_DATE" > dist/unpacked/release.json
+
 # Sanity check: every local file referenced from HTML/manifest must ship.
 missing=0
 for ref in $(grep -ohE '(src|href)="[^"#:]+"' dist/unpacked/*.html | sed -E 's/^(src|href)="//; s/"$//' | sort -u); do

@@ -337,6 +337,16 @@ body.dark-mode .export-button:disabled {
     color: #888;
 }
 
+/* Version line at the foot of the settings page */
+.about {
+    margin-top: 40px;
+    color: #999;
+    font-size: 0.85rem;
+}
+body.dark-mode .about {
+    color: #777;
+}
+
 /* Dark mode */
 body.dark-mode {
     background-color: #1a1a1a;

@@ -21,6 +21,7 @@ class MuseumArtApp {
         this.storageKey = 'museumArtHistory';
         this.favoritesKey = 'museumArtFavorites';
         this.prefetchKey = 'museumArtPrefetched';
+        this.currentKey = 'museumArtCurrent';
         this.maxAttempts = 8;
         this.viewHistory = [];
         this.favorites = [];
@@ -68,7 +69,47 @@ class MuseumArtApp {
         });
     }
 
+    // ---- Back/forward ----
+    // Extension pages are rebuilt from scratch when the user clicks through
+    // to a museum and comes back, so without this the tab would show a
+    // different work than the one they left. The displayed work is kept in
+    // sessionStorage (per tab) and restored on back/forward navigations
+    // only; fresh tabs and reloads still get a new work.
+
+    isBackForwardNavigation() {
+        try {
+            const entry = performance.getEntriesByType('navigation')[0];
+            return entry?.type === 'back_forward';
+        } catch (error) {
+            return false;
+        }
+    }
+
+    rememberCurrent(data) {
+        try {
+            sessionStorage.setItem(this.currentKey, JSON.stringify(data));
+        } catch (error) {
+            console.warn('Could not remember current artwork:', error);
+        }
+    }
+
+    restoreCurrent() {
+        if (!this.isBackForwardNavigation()) return false;
+        try {
+            const raw = sessionStorage.getItem(this.currentKey);
+            if (!raw) return false;
+            const data = JSON.parse(raw);
+            if (!data || !data.imgPath) return false;
+            this.displayArtwork(data, { restored: true });
+            return true;
+        } catch (error) {
+            console.warn('Could not restore current artwork:', error);
+            return false;
+        }
+    }
+
     async showPrefetchedOrLoad() {
+        if (this.restoreCurrent()) return;
         try {
             const result = await this.storageGet([this.prefetchKey]);
             const prefetched = result[this.prefetchKey];
@@ -251,14 +292,18 @@ class MuseumArtApp {
         }
     }
 
-    displayArtwork(data) {
+    // `restored` means the work is being shown again after a back/forward
+    // navigation: it is already in history and the next work is already
+    // prefetched, so neither is touched.
+    displayArtwork(data, { restored = false } = {}) {
         const {
             imgPath, artistCulture, title, objectDate, nationality, culture,
             objectURL, description, museumName, docs, is_public_domain,
             museumShortcode, objectId
         } = data;
 
-        this.addToHistory(data);
+        if (!restored) this.addToHistory(data);
+        this.rememberCurrent(data);
         $('#objectContainer').empty();
 
         const objectLink = $('<div class="objectLink">');
@@ -280,7 +325,7 @@ class MuseumArtApp {
         captionContainer.appendTo(objectLink);
         objectLink.appendTo('#objectContainer');
 
-        this.prefetchNext(objectURL);
+        if (!restored) this.prefetchNext(objectURL);
     }
 
     loadImage(imgPath, container) {
