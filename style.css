@@ -1,6 +1,12 @@
-html, body, #objectContainer {
+/* The page is exactly one viewport tall unless the caption runs longer,
+   in which case the container grows and the page scrolls. Fixed heights
+   plus padding used to make every page overflow by 10vh. */
+html {
   height: 100%;
-  width: 100%;
+}
+
+html, body {
+  margin: 0;
   overflow-x: hidden;
   font-family: "Helvetica Neue",Helvetica,Arial,sans-serif;
   font-weight: 200;
@@ -34,6 +40,10 @@ body.dark-mode .captionContainer .sourceLink {
 }
 
 body.dark-mode .captionContainer .objectDescription a {
+  color: #ff6666;
+}
+
+body.dark-mode .captionContainer .onlineWorkLink {
   color: #ff6666;
 }
 
@@ -110,13 +120,18 @@ body.dark-mode .errorSettingsButton:hover {
 }
 
 #objectContainer {
-  width: 100%;
+  box-sizing: border-box;
+  min-height: 100vh;
   padding-top: 5vh;
   padding-bottom: 5vh; }
 
 .objectLink {
-  padding-left: 24px;
-  padding-right: 24px; }
+  padding-left: 32px;
+  padding-right: 32px; }
+  .objectLink::after {
+    content: "";
+    display: block;
+    clear: both; }
 
 a {
   color: black; }
@@ -124,7 +139,6 @@ a {
 .imgContainer {
   text-align: center;
   width: 60%;
-  height: 100%;
   float: right; }
   .imgContainer img {
     max-width: 100%;
@@ -133,7 +147,6 @@ a {
 .captionContainer {
   width: 40%;
   float: left;
-  height: 100%;
   text-align: left;
   font-size: 2rem; }
   .captionContainer p {
@@ -161,6 +174,12 @@ a {
   .captionContainer .sourceLinkContainer,
   .captionContainer .descriptionContainer {
     margin-top: 24px; }
+  .captionContainer .onlineWorkContainer {
+    margin-top: 8px;
+    font-size: 1rem; }
+  .captionContainer .onlineWorkLink {
+    color: red;
+    text-decoration: underline; }
   .captionContainer .objectDescription {
     font-size: 1rem; }
     .captionContainer .objectDescription a {
@@ -213,7 +232,7 @@ a {
 }
 /* Loading state shown until the first artwork renders */
 #loadingState {
-  height: 100%;
+  min-height: 90vh;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -299,7 +299,7 @@ class MuseumArtApp {
         const {
             imgPath, artistCulture, title, objectDate, nationality, culture,
             objectURL, description, museumName, docs, is_public_domain,
-            museumShortcode, objectId
+            museumShortcode, objectId, onlineURL, onlineLabel
         } = data;
 
         if (!restored) this.addToHistory(data);
@@ -317,7 +317,7 @@ class MuseumArtApp {
             artist: artistCulture || culture,
             nationality, objectURL, objectDate, description,
             museumName, docs, is_public_domain,
-            museumShortcode, objectId
+            museumShortcode, objectId, onlineURL, onlineLabel
         });
 
         this.createFavoriteButton(captionContainer, data);
@@ -343,9 +343,26 @@ class MuseumArtApp {
     }
 
     buildCaption(container, data) {
-        $('<p class="topLine"><span class="title">'+data.title+'</span><span class="date">'+(data.objectDate || '')+'</span></p>').appendTo(container);
-        $('<p><span class="artist">'+data.artist+'</span> <span class="nationality">'+data.nationality+'</span></p>').appendTo(container);
-        $('<p class="sourceLinkContainer"><a class="sourceLink" href="'+data.objectURL+'">'+data.objectURL+'</a></p>').appendTo(container);
+        // Museum-supplied strings go in as text, never markup: titles with
+        // ampersands or angle brackets would otherwise break the caption.
+        $('<p class="topLine"></p>')
+            .append($('<span class="title"></span>').text(data.title || ''))
+            .append($('<span class="date"></span>').text(data.objectDate || ''))
+            .appendTo(container);
+        $('<p></p>')
+            .append($('<span class="artist"></span>').text(data.artist || ''))
+            .append(' ')
+            .append($('<span class="nationality"></span>').text(data.nationality || ''))
+            .appendTo(container);
+        $('<p class="sourceLinkContainer"></p>')
+            .append($('<a class="sourceLink"></a>').attr('href', data.objectURL).text(data.objectURL))
+            .appendTo(container);
+
+        if (data.onlineURL) {
+            const online = $('<p class="onlineWorkContainer"><span class="onlineWork">This is an online work. </span></p>');
+            $('<a class="onlineWorkLink"></a>').attr('href', data.onlineURL).text(data.onlineLabel || 'View it online').appendTo(online);
+            online.appendTo(container);
+        }
 
         if (data.description) {
             const objDescContainer = $('<p class="objectDescriptionContainer"></p>');
@@ -355,7 +372,13 @@ class MuseumArtApp {
             objDescContainer.appendTo(container);
         }
 
-        const description = $('<p class="descriptionContainer"><span class="description">This artwork is sourced from the <a href="'+data.docs+'">'+data.museumName+' Collection API</a>. This browser extension is not affiliated with the museum. The source code for the extension can be found on <a href="https://github.com/jaymollica/newtabart">github</a>.</span></p>');
+        const description = $('<p class="descriptionContainer"><span class="description"></span></p>');
+        description.find('.description')
+            .append('This artwork is sourced from the ')
+            .append($('<a></a>').attr('href', data.docs).text(`${data.museumName} Collection API`))
+            .append('. This browser extension is not affiliated with the museum. The source code for the extension can be found on ')
+            .append($('<a href="https://github.com/jaymollica/newtabart">github</a>'))
+            .append('.');
         description.appendTo(container);
 
         // Footer links to the extension's own pages
@@ -600,11 +623,92 @@ class WhitneyMuseum extends Museum {
         });
     }
 
+    // The API can pick a random work itself. Guessing an ID instead (the
+    // old approach) hit a work with an image only about half the time.
     getRandomUrl() {
-        // The endpoint takes an artwork ID (0..~27254). Sample the full range,
-        // not maxPage — otherwise variety is limited to the first ~900 works.
+        return `${this.endPoint}?q%5Bs%5D=random&per_page=1`;
+    }
+
+    // Fallback: guess an ID, as before the random sort was used.
+    getRandomIdUrl() {
         const randInt = Math.floor(Math.random() * this.maxInt);
         return `${this.endPoint}${randInt}`;
+    }
+
+    // The random pick occasionally lands on a work without an image; each
+    // pick is cheap, so try a few before handing a miss back to the caller.
+    static RANDOM_TRIES = 3;
+
+    // The random sort is undocumented. If the museum ever drops it the API
+    // would still answer 200, just with the same first work every time, so
+    // the last pick is remembered across tabs and the same work coming back
+    // this many times in a row switches to ID guessing for a day.
+    static RANDOM_STATE_KEY = 'museumArtWhitneyRandom';
+    static RANDOM_REPEATS_TO_DISTRUST = 3;
+    static RANDOM_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+
+    async fetchRandom({ highlightsOnly = false } = {}) {
+        if (highlightsOnly && this.supportsHighlights) {
+            return this.fetchHighlight();
+        }
+        const state = await this.loadRandomState();
+        const useRandomSort = !(state.fallbackUntil > Date.now());
+        let result = { imgPath: '' };
+        for (let i = 0; i < WhitneyMuseum.RANDOM_TRIES; i++) {
+            let data;
+            try {
+                data = await this.fetchJson(useRandomSort ? this.getRandomUrl() : this.getRandomIdUrl());
+            } catch (error) {
+                // A guessed ID that doesn't exist answers 404: just a miss.
+                if (!useRandomSort && /status: 404/.test(error.message)) continue;
+                throw error;
+            }
+            result = await this.formatData(data);
+            if (useRandomSort) await this.noteRandomPick(state, result.objectId);
+            if (result.imgPath) break;
+        }
+        return result;
+    }
+
+    async noteRandomPick(state, objectId) {
+        if (!objectId) return;
+        if (objectId === state.lastId) {
+            state.repeats += 1;
+        } else {
+            state.lastId = objectId;
+            state.repeats = 1;
+        }
+        if (state.repeats >= WhitneyMuseum.RANDOM_REPEATS_TO_DISTRUST) {
+            console.warn(`Whitney random sort returned work ${objectId} ${state.repeats} times in a row; guessing IDs instead for a day.`);
+            state.fallbackUntil = Date.now() + WhitneyMuseum.RANDOM_RETRY_AFTER_MS;
+            state.repeats = 0;
+        }
+        await this.saveRandomState(state);
+    }
+
+    loadRandomState() {
+        return new Promise((resolve) => {
+            const empty = { lastId: null, repeats: 0, fallbackUntil: 0 };
+            try {
+                const browserAPI = typeof browser !== 'undefined' ? browser : chrome;
+                browserAPI.storage.local.get([WhitneyMuseum.RANDOM_STATE_KEY], (result) => {
+                    resolve(Object.assign(empty, result?.[WhitneyMuseum.RANDOM_STATE_KEY]));
+                });
+            } catch (error) {
+                resolve(empty);
+            }
+        });
+    }
+
+    saveRandomState(state) {
+        return new Promise((resolve) => {
+            try {
+                const browserAPI = typeof browser !== 'undefined' ? browser : chrome;
+                browserAPI.storage.local.set({ [WhitneyMuseum.RANDOM_STATE_KEY]: state }, () => resolve());
+            } catch (error) {
+                resolve();
+            }
+        });
     }
 
     // The Whitney has no curated highlight flag, but exposes `popularity`,
@@ -615,32 +719,68 @@ class WhitneyMuseum extends Museum {
     }
 
     async fetchHighlight() {
-        const list = await this.fetchJson(this.getHighlightUrl());
-        if (!list.data || list.data.length === 0) return { imgPath: '' };
-        return this.formatData({ data: list.data[0] });
+        return this.formatData(await this.fetchJson(this.getHighlightUrl()));
     }
 
+    // Accepts both a single record ({data: {...}}) and a one-item list
+    // ({data: [...]}) as the random and highlight endpoints return.
     async formatData(data) {
-        let artistName = data.data?.attributes?.display_artist_text || '';
-        if (!artistName && data.data?.relationships?.artists?.data?.length > 0) {
-            const artistId = data.data.relationships.artists.data[0].id;
+        const record = Array.isArray(data.data) ? data.data[0] : data.data;
+        if (!record) return { imgPath: '' };
+        let artistName = record.attributes?.display_artist_text || '';
+        if (!artistName && record.relationships?.artists?.data?.length > 0) {
+            const artistId = record.relationships.artists.data[0].id;
             artistName = await this.getArtist(artistId);
         }
-        const objectId = data.data?.attributes?.tms_id || '';
+        const objectId = record.attributes?.tms_id || '';
+        const title = record.attributes?.title || '';
+        const online = await this.getOnlineWork(record, title);
         return {
-            imgPath: data.data?.attributes?.images?.[0]?.url || '',
+            imgPath: record.attributes?.images?.[0]?.url || '',
             artistCulture: artistName,
-            title: data.data?.attributes?.title || '',
+            title: title,
             nationality: '',
-            objectDate: data.data?.attributes?.display_date || '',
+            objectDate: record.attributes?.display_date || '',
             objectURL: objectId ? `https://whitney.org/collection/works/${objectId}` : '',
-            description: data.data?.attributes?.object_label || '',
+            description: record.attributes?.object_label || '',
             museumName: this.museum,
             docs: this.docs,
             is_public_domain: false,
             museumShortcode: this.shortname,
-            objectId: objectId
+            objectId: objectId,
+            onlineURL: online.url,
+            onlineLabel: online.label
         };
+    }
+
+    // artport is the Whitney's online gallery of net art. Its works are
+    // marked by department but the artwork record has no link to them. The
+    // artist's exhibitions do include the commission's project page (which
+    // links the live work), so link that when one unambiguously matches the
+    // work's title; otherwise fall back to the artport landing page.
+    static ARTPORT_URL = 'https://whitney.org/artport';
+
+    async getOnlineWork(record, title) {
+        const none = { url: '', label: '' };
+        if (record?.attributes?.department !== 'artport') return none;
+        const artistId = record?.relationships?.artists?.data?.[0]?.id;
+        const needle = title.trim().toLowerCase();
+        if (artistId && needle.length >= 3) {
+            try {
+                const list = await this.fetchJson(`https://whitney.org/api/artists/${artistId}/exhibitions`);
+                const match = (list.data || []).find((ex) => {
+                    const exTitle = (ex.attributes?.title || '').toLowerCase();
+                    const url = ex.attributes?.url || '';
+                    return url.startsWith('/exhibitions/') && exTitle.includes(needle);
+                });
+                if (match) {
+                    return { url: `https://whitney.org${match.attributes.url}`, label: 'View the project page' };
+                }
+            } catch (error) {
+                console.warn('Could not look up artport project page:', error);
+            }
+        }
+        return { url: WhitneyMuseum.ARTPORT_URL, label: 'Explore it on artport' };
     }
 
     async getArtist(id) {
@@ -796,9 +936,33 @@ class MetropolitanMuseum extends Museum {
         });
     }
 
+    static RANDOM_ID_TRIES = 6;
+
     getRandomUrl() {
         const randInt = Math.floor(Math.random() * this.maxInt);
         return `${this.endPoint}${randInt}`;
+    }
+
+    // IDs are sparse: a random one is a deleted record ~40% of the time and
+    // an imageless one a further ~20%. The search API can't help (it only
+    // pages the first 10,000 results of any query), so try a few IDs here;
+    // each miss is a fast response, and one attempt from the caller's
+    // budget then nearly always yields a work.
+    async fetchRandom({ highlightsOnly = false } = {}) {
+        if (highlightsOnly && this.supportsHighlights) {
+            return this.fetchHighlight();
+        }
+        for (let i = 0; i < MetropolitanMuseum.RANDOM_ID_TRIES; i++) {
+            try {
+                const data = await this.fetchJson(this.getRandomUrl());
+                if (data.primaryImageSmall) return this.formatData(data);
+            } catch (error) {
+                // A missing ID answers 404; anything else (timeout, outage)
+                // is worth surfacing so the caller moves to another museum.
+                if (!/status: 404/.test(error.message)) throw error;
+            }
+        }
+        return { imgPath: '' };
     }
 
     getHighlightUrl() {
