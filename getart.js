@@ -894,12 +894,24 @@ class ClevelandMuseum extends Museum {
         return this.formatData(data);
     }
 
+    // Cleveland's wall text field is almost always empty, but `description`
+    // carries a paragraph of curatorial prose on over half of works and
+    // `did_you_know` a one-liner on most. Both may contain light markup.
+    describe(artwork) {
+        const clean = (v) => (typeof v === 'string' && v !== 'null') ? v.trim() : '';
+        const parts = [];
+        const prose = clean(artwork.wall_description) || clean(artwork.description);
+        if (prose) parts.push(prose);
+        const fact = clean(artwork.did_you_know);
+        if (fact) parts.push(`<em>Did you know?</em> ${fact}`);
+        return parts.join('<br><br>');
+    }
+
     async formatData(data) {
         if (!data.data || data.data.length === 0) {
             return { imgPath: '' };
         }
         const artwork = data.data[0];
-        const wallDescription = artwork.wall_description === 'null' ? '' : artwork.wall_description;
         const artist = artwork.creators?.length > 0 ? artwork.creators[0].description : '';
         const isPublicDomain = artwork.share_license_status === 'CC0';
         return {
@@ -910,7 +922,7 @@ class ClevelandMuseum extends Museum {
             objectDate: artwork.creation_date || '',
             objectURL: artwork.url || '',
             culture: artwork.culture?.[0] || '',
-            description: wallDescription,
+            description: this.describe(artwork),
             museumName: this.museum,
             docs: this.docs,
             is_public_domain: isPublicDomain,
