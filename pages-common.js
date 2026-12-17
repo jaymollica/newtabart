@@ -3,6 +3,45 @@
 
 const browserAPI = typeof browser !== 'undefined' ? browser : chrome;
 
+// ---- Museum strings ----
+
+// Titles and artist names occasionally carry light markup, such as the
+// Met's "Armor (<i>Yoroi</i>)". Render only inline formatting tags and
+// treat everything else as plain text.
+const INLINE_TAGS = new Set(['I', 'EM', 'B', 'STRONG', 'SUP', 'SUB']);
+
+function appendInlineMarkup(el, value) {
+    const text = value == null ? '' : String(value);
+    if (!/[<&]/.test(text)) {
+        el.appendChild(document.createTextNode(text));
+        return el;
+    }
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    const walk = (from, to) => {
+        for (const node of from.childNodes) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                to.appendChild(document.createTextNode(node.nodeValue));
+            } else if (node.nodeType === Node.ELEMENT_NODE) {
+                if (INLINE_TAGS.has(node.tagName)) {
+                    const clone = document.createElement(node.tagName.toLowerCase());
+                    walk(node, clone);
+                    to.appendChild(clone);
+                } else {
+                    walk(node, to);
+                }
+            }
+        }
+    };
+    walk(doc.body, el);
+    return el;
+}
+
+function plainText(value) {
+    const text = value == null ? '' : String(value);
+    if (!/[<&]/.test(text)) return text;
+    return new DOMParser().parseFromString(text, 'text/html').body.textContent || '';
+}
+
 // ---- Dark mode ----
 
 function isDarkModePreferred() {
@@ -165,7 +204,7 @@ function buildArtworkRow(item, options = {}) {
         const thumb = document.createElement('img');
         thumb.className = 'fav-thumb';
         thumb.src = item.imgPath;
-        thumb.alt = item.title || '';
+        thumb.alt = plainText(item.title);
         thumb.loading = 'lazy';
         thumbLink.appendChild(thumb);
         thumbCell.appendChild(thumbLink);
@@ -179,7 +218,7 @@ function buildArtworkRow(item, options = {}) {
     titleLink.target = '_blank';
     titleLink.rel = 'noopener';
     titleLink.className = 'history-link';
-    titleLink.textContent = item.title;
+    appendInlineMarkup(titleLink, item.title);
     titleCell.appendChild(titleLink);
     if (item.is_public_domain) {
         const pdBadge = document.createElement('span');
@@ -192,7 +231,7 @@ function buildArtworkRow(item, options = {}) {
 
     // Artist
     const artistCell = document.createElement('td');
-    artistCell.textContent = item.artist || 'Unknown';
+    appendInlineMarkup(artistCell, item.artist || 'Unknown');
     row.appendChild(artistCell);
 
     // Museum

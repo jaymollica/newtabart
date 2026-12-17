@@ -1,4 +1,36 @@
 // Museum Art Browser Extension - Refactored with Postcard Feature
+// Museum strings occasionally carry light markup, such as the Met's
+// "Armor (<i>Yoroi</i>)". Render only inline formatting tags and treat
+// everything else, attributes included, as plain text.
+const INLINE_TAGS = new Set(['I', 'EM', 'B', 'STRONG', 'SUP', 'SUB']);
+
+function appendInlineMarkup(target, value) {
+    const el = target.jquery ? target[0] : target;
+    const text = value == null ? '' : String(value);
+    if (!/[<&]/.test(text)) {
+        el.appendChild(document.createTextNode(text));
+        return target;
+    }
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    const walk = (from, to) => {
+        for (const node of from.childNodes) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                to.appendChild(document.createTextNode(node.nodeValue));
+            } else if (node.nodeType === Node.ELEMENT_NODE) {
+                if (INLINE_TAGS.has(node.tagName)) {
+                    const clone = document.createElement(node.tagName.toLowerCase());
+                    walk(node, clone);
+                    to.appendChild(clone);
+                } else {
+                    walk(node, to);
+                }
+            }
+        }
+    };
+    walk(doc.body, el);
+    return target;
+}
+
 class MuseumArtApp {
     constructor() {
         this.museums = {
@@ -343,16 +375,16 @@ class MuseumArtApp {
     }
 
     buildCaption(container, data) {
-        // Museum-supplied strings go in as text, never markup: titles with
-        // ampersands or angle brackets would otherwise break the caption.
+        // Museum-supplied strings are rendered through appendInlineMarkup:
+        // italics and the like survive, anything else is shown as text.
         $('<p class="topLine"></p>')
-            .append($('<span class="title"></span>').text(data.title || ''))
-            .append($('<span class="date"></span>').text(data.objectDate || ''))
+            .append(appendInlineMarkup($('<span class="title"></span>'), data.title))
+            .append(appendInlineMarkup($('<span class="date"></span>'), data.objectDate))
             .appendTo(container);
         $('<p></p>')
-            .append($('<span class="artist"></span>').text(data.artist || ''))
+            .append(appendInlineMarkup($('<span class="artist"></span>'), data.artist))
             .append(' ')
-            .append($('<span class="nationality"></span>').text(data.nationality || ''))
+            .append(appendInlineMarkup($('<span class="nationality"></span>'), data.nationality))
             .appendTo(container);
         $('<p class="sourceLinkContainer"></p>')
             .append($('<a class="sourceLink"></a>').attr('href', data.objectURL).text(data.objectURL))
