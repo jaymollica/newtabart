@@ -9,6 +9,7 @@ const defaultSettings = {
     enableWikimedia: false,
     darkMode: 'auto', // 'off', 'on', or 'auto'
     highlightsOnly: false,
+    publicDomainOnly: false,
     historyLimit: 10
 };
 
@@ -34,10 +35,12 @@ browserAPI.storage.local.get(defaultSettings, (result) => {
     document.getElementById('darkModeAuto').checked = (darkMode === 'auto');
 
     document.getElementById('highlightsOnly').checked = !!result.highlightsOnly;
+    document.getElementById('publicDomainOnly').checked = !!result.publicDomainOnly;
     document.getElementById('historyLimit').value = String(result.historyLimit || 10);
 });
 
 document.getElementById('highlightsOnly').addEventListener('change', saveSettings);
+document.getElementById('publicDomainOnly').addEventListener('change', saveSettings);
 document.getElementById('historyLimit').addEventListener('change', saveSettings);
 
 initDarkMode();
@@ -120,6 +123,7 @@ function saveSettings() {
         enableWikimedia: document.getElementById('enableWikimedia').checked,
         darkMode: document.querySelector('input[name="darkMode"]:checked').value,
         highlightsOnly: document.getElementById('highlightsOnly').checked,
+        publicDomainOnly: document.getElementById('publicDomainOnly').checked,
         historyLimit: parseInt(document.getElementById('historyLimit').value, 10) || 10
     };
     browserAPI.storage.local.set(settings, () => {

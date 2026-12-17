@@ -50,6 +50,7 @@ class MuseumArtApp {
         
         this.maxHistoryItems = 10;
         this.highlightsOnly = false;
+        this.publicDomainOnly = false;
         this.storageKey = 'museumArtHistory';
         this.favoritesKey = 'museumArtFavorites';
         this.prefetchKey = 'museumArtPrefetched';
@@ -76,7 +77,8 @@ class MuseumArtApp {
     settingsSignature() {
         return JSON.stringify({
             museums: Object.keys(this.activeMuseums).sort(),
-            highlights: this.highlightsOnly
+            highlights: this.highlightsOnly,
+            publicDomain: this.publicDomainOnly
         });
     }
 
@@ -194,6 +196,7 @@ class MuseumArtApp {
                 enableWikimedia: false,
                 darkMode: 'auto',
                 highlightsOnly: false,
+                publicDomainOnly: false,
                 historyLimit: 10
             };
 
@@ -209,6 +212,7 @@ class MuseumArtApp {
                 // Store dark mode setting
                 this.darkModeSetting = result.darkMode || 'auto';
                 this.highlightsOnly = !!result.highlightsOnly;
+                this.publicDomainOnly = !!result.publicDomainOnly;
                 this.maxHistoryItems = parseInt(result.historyLimit, 10) || 10;
                 
                 resolve();
@@ -246,10 +250,17 @@ class MuseumArtApp {
         }
     }
 
+    // With "public domain only" on, sources that can't supply such works
+    // (the Whitney's API has none) sit the rotation out.
+    eligibleMuseums() {
+        const museums = Object.values(this.activeMuseums);
+        if (!this.publicDomainOnly) return museums;
+        return museums.filter(m => m.supportsPublicDomain);
+    }
+
     getRandomMuseum() {
-        const keys = Object.keys(this.activeMuseums);
-        const randomKey = keys[Math.floor(Math.random() * keys.length)];
-        return this.activeMuseums[randomKey];
+        const museums = this.eligibleMuseums();
+        return museums[Math.floor(Math.random() * museums.length)];
     }
 
     async loadRandomArtwork(attempt = 1) {
@@ -258,6 +269,13 @@ class MuseumArtApp {
             return;
         }
         const museum = this.getRandomMuseum();
+        if (!museum) {
+            this.showLoadError(this.publicDomainOnly
+                ? 'None of the enabled art sources can show public domain works only. ' +
+                  'Enable another source or turn off "Public domain only" below, then open a new tab.'
+                : 'No art sources are enabled. Enable at least one below, then open a new tab.');
+            return;
+        }
         try {
             const artworkData = await this.fetchRandomArtwork(museum);
             if (!artworkData || !artworkData.imgPath) {
@@ -297,16 +315,17 @@ class MuseumArtApp {
         });
     }
 
-    showLoadError() {
+    showLoadError(message) {
         const objectLink = $('<div class="objectLink">');
         const caption = $('<div class="captionContainer">');
 
         $('<p class="topLine"><span class="title">No artwork to show</span></p>')
             .appendTo(caption);
-        $('<p class="descriptionContainer"><span class="description">' +
-          'The selected art source couldn\'t be reached — it may be temporarily ' +
-          'unavailable. Try enabling more sources below, then open a new tab.' +
-          '</span></p>').appendTo(caption);
+        $('<p class="descriptionContainer"></p>')
+            .append($('<span class="description"></span>').text(message ||
+                'The selected art source couldn\'t be reached — it may be temporarily ' +
+                'unavailable. Try enabling more sources below, then open a new tab.'))
+            .appendTo(caption);
 
         $('<a class="errorSettingsButton" href="options.html">⚙ Open Settings</a>')
             .appendTo(caption);
@@ -317,7 +336,10 @@ class MuseumArtApp {
 
     async fetchRandomArtwork(museum) {
         try {
-            return await museum.fetchRandom({ highlightsOnly: this.highlightsOnly });
+            return await museum.fetchRandom({
+                highlightsOnly: this.highlightsOnly,
+                publicDomainOnly: this.publicDomainOnly
+            });
         } catch (error) {
             console.error(`Error fetching from ${museum.museum}:`, error);
             throw error;
@@ -622,17 +644,32 @@ class Museum {
     // Fetch one random artwork, formatted. Museums that can filter to
     // curated highlights override getHighlightUrl() (or fetchHighlight()
     // when it takes more than one request); others ignore the option.
-    async fetchRandom({ highlightsOnly = false } = {}) {
+    // Museums with `supportsPublicDomain` take `publicDomainOnly` into
+    // account when building their URLs; the result is checked here too, so
+    // a filter the API quietly ignored still never shows a copyrighted work.
+    async fetchRandom(options = {}) {
+        const { highlightsOnly = false, publicDomainOnly = false } = options;
+        if (publicDomainOnly && !this.supportsPublicDomain) return { imgPath: '' };
+        let result;
         if (highlightsOnly && this.supportsHighlights) {
-            return this.fetchHighlight();
+            result = await this.fetchHighlight(options);
+        } else {
+            result = await this.formatData(await this.fetchJson(this.getRandomUrl(options)));
         }
-        const data = await this.fetchJson(this.getRandomUrl());
+        return this.checkPublicDomain(result, publicDomainOnly);
+    }
+
+    async fetchHighlight(options = {}) {
+        const data = await this.fetchJson(this.getHighlightUrl(options));
         return this.formatData(data);
     }
 
-    async fetchHighlight() {
-        const data = await this.fetchJson(this.getHighlightUrl());
-        return this.formatData(data);
+    checkPublicDomain(result, publicDomainOnly) {
+        if (publicDomainOnly && result && result.imgPath && !result.is_public_domain) {
+            console.warn(`${this.museum} returned a non-public-domain work under the public domain filter; skipping ${result.objectURL}`);
+            return { imgPath: '' };
+        }
+        return result;
     }
 
     getRandomUrl() {
@@ -679,7 +716,9 @@ class WhitneyMuseum extends Museum {
     static RANDOM_REPEATS_TO_DISTRUST = 3;
     static RANDOM_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
 
-    async fetchRandom({ highlightsOnly = false } = {}) {
+    async fetchRandom({ highlightsOnly = false, publicDomainOnly = false } = {}) {
+        // Nothing in the Whitney's API is marked public domain.
+        if (publicDomainOnly) return { imgPath: '' };
         if (highlightsOnly && this.supportsHighlights) {
             return this.fetchHighlight();
         }
@@ -845,20 +884,45 @@ class ArtInstituteChicago extends Museum {
             docs: "https://api.artic.edu/docs/",
             // Total artworks reported by the API's pagination (Dec 2026).
             maxInt: "133419",
+            searchEndPoint: "https://api.artic.edu/api/v1/artworks/search",
+            // Highest ID among public-domain works with an image (Dec 2026).
+            maxPublicDomainId: 287672,
+            supportsPublicDomain: true,
             requestHeaders: { 'AIC-User-Agent': ArtInstituteChicago.USER_AGENT }
         });
     }
 
-    getRandomUrl() {
+    // Request only the fields we use to keep the payload small; `config`
+    // (with iiif_url) is always returned regardless of this parameter.
+    static FIELDS = [
+        'id', 'title', 'image_id', 'thumbnail', 'artist_display',
+        'place_of_origin', 'date_display', 'category_titles',
+        'description', 'is_public_domain'
+    ];
+
+    getRandomUrl({ publicDomainOnly = false } = {}) {
+        if (publicDomainOnly) return this.getPublicDomainUrl();
         const randInt = Math.floor(Math.random() * this.maxInt);
-        // Request only the fields we use to keep the payload small; `config`
-        // (with iiif_url) is always returned regardless of this parameter.
-        const fields = [
-            'id', 'title', 'image_id', 'thumbnail', 'artist_display',
-            'place_of_origin', 'date_display', 'category_titles',
-            'description', 'is_public_domain'
-        ].join(',');
-        return `${this.endPoint}?limit=1&page=${randInt}&fields=${fields}`;
+        return `${this.endPoint}?limit=1&page=${randInt}&fields=${ArtInstituteChicago.FIELDS.join(',')}`;
+    }
+
+    // The search endpoint can filter on is_public_domain but only pages the
+    // first 1,000 results, so instead of a random page this asks for the
+    // first qualifying work at or above a random ID. The response has the
+    // same shape as the list endpoint, `config` included.
+    getPublicDomainUrl() {
+        const floor = Math.floor(Math.random() * this.maxPublicDomainId);
+        const params = {
+            query: { bool: { must: [
+                { term: { is_public_domain: true } },
+                { exists: { field: 'image_id' } },
+                { range: { id: { gte: floor } } }
+            ] } },
+            sort: [{ id: 'asc' }],
+            limit: 1,
+            fields: ArtInstituteChicago.FIELDS
+        };
+        return `${this.searchEndPoint}?params=${encodeURIComponent(JSON.stringify(params))}`;
     }
 
     async formatData(data) {
@@ -902,28 +966,49 @@ class ClevelandMuseum extends Museum {
             docs: "https://openaccess-api.clevelandart.org/",
             maxInt: "29144",
             supportsHighlights: true,
-            // Works flagged for the Collection Online front page. Updated from
-            // the API's own total after the first highlight request.
-            highlightTotal: 246
+            supportsPublicDomain: true,
+            // Result counts per filter combination, used to pick a random
+            // offset. Starting guesses (Dec 2026); each response's own total
+            // replaces them. `has_image=1` is implied throughout.
+            totals: {
+                '': 29144,
+                'cc0=1': 41907,
+                'highlight=1': 246,
+                'highlight=1&cc0=1': 200
+            }
         });
     }
 
-    getRandomUrl() {
-        const randInt = Math.floor(Math.random() * this.maxInt);
-        return `${this.endPoint}?has_image=1&limit=1&skip=${randInt}`;
+    // `cc0=1` is the API's own filter for works released under CC0, which
+    // is what the museum means by public domain.
+    filterQuery({ highlight = false, publicDomainOnly = false } = {}) {
+        const parts = [];
+        if (highlight) parts.push('highlight=1');
+        if (publicDomainOnly) parts.push('cc0=1');
+        return parts.join('&');
     }
 
-    getHighlightUrl() {
-        const skip = Math.floor(Math.random() * this.highlightTotal);
-        return `${this.endPoint}?highlight=1&has_image=1&limit=1&skip=${skip}`;
+    buildUrl(filter) {
+        const total = this.totals[filter] || 1;
+        const skip = Math.floor(Math.random() * total);
+        const query = filter ? `${filter}&` : '';
+        return `${this.endPoint}?${query}has_image=1&limit=1&skip=${skip}`;
     }
 
-    async fetchHighlight() {
-        const data = await this.fetchJson(this.getHighlightUrl());
-        if (data.info?.total) {
-            this.highlightTotal = data.info.total;
-        }
-        return this.formatData(data);
+    getRandomUrl(options = {}) {
+        return this.buildUrl(this.filterQuery({ publicDomainOnly: options.publicDomainOnly }));
+    }
+
+    getHighlightUrl(options = {}) {
+        return this.buildUrl(this.filterQuery({ highlight: true, publicDomainOnly: options.publicDomainOnly }));
+    }
+
+    async fetchRandom(options = {}) {
+        const { highlightsOnly = false, publicDomainOnly = false } = options;
+        const filter = this.filterQuery({ highlight: highlightsOnly, publicDomainOnly });
+        const data = await this.fetchJson(this.buildUrl(filter));
+        if (data.info?.total) this.totals[filter] = data.info.total;
+        return this.checkPublicDomain(await this.formatData(data), publicDomainOnly);
     }
 
     // Cleveland's wall text field is almost always empty, but `description`
@@ -974,6 +1059,9 @@ class MetropolitanMuseum extends Museum {
             maxInt: "471581",
             searchEndPoint: "https://collectionapi.metmuseum.org/public/collection/v1.1/search",
             supportsHighlights: true,
+            // The Met only serves images for open-access works, so random
+            // picks are public domain in practice; the flag is checked anyway.
+            supportsPublicDomain: true,
             // Works the Met marks isHighlight and that have images. Updated
             // from the API's own total after the first highlight request.
             highlightTotal: 2301
@@ -992,14 +1080,16 @@ class MetropolitanMuseum extends Museum {
     // pages the first 10,000 results of any query), so try a few IDs here;
     // each miss is a fast response, and one attempt from the caller's
     // budget then nearly always yields a work.
-    async fetchRandom({ highlightsOnly = false } = {}) {
+    async fetchRandom({ highlightsOnly = false, publicDomainOnly = false } = {}) {
         if (highlightsOnly && this.supportsHighlights) {
-            return this.fetchHighlight();
+            return this.checkPublicDomain(await this.fetchHighlight(), publicDomainOnly);
         }
         for (let i = 0; i < MetropolitanMuseum.RANDOM_ID_TRIES; i++) {
             try {
                 const data = await this.fetchJson(this.getRandomUrl());
-                if (data.primaryImageSmall) return this.formatData(data);
+                if (!data.primaryImageSmall) continue;
+                if (publicDomainOnly && !data.isPublicDomain) continue;
+                return this.formatData(data);
             } catch (error) {
                 // A missing ID answers 404; anything else (timeout, outage)
                 // is worth surfacing so the caller moves to another museum.
@@ -1057,8 +1147,54 @@ class WikimediaCommons extends Museum {
                 'painting oil canvas', 'sculpture marble bronze', 'renaissance art',
                 'impressionist painting', 'portrait painting', 'landscape painting',
                 'ancient sculpture', 'modern art', 'classical art', 'baroque painting'
-            ]
+            ],
+            // Commons search has no usable license filter through this API,
+            // so the 50 results of each query are filtered here instead.
+            supportsPublicDomain: true
         });
+    }
+
+    async fetchRandom(options = {}) {
+        const { publicDomainOnly = false } = options;
+        const data = await this.fetchJson(this.getRandomUrl());
+        return this.checkPublicDomain(await this.formatData(data, { publicDomainOnly }), publicDomainOnly);
+    }
+
+    // Year parsing shared by the caption date and the public domain test.
+    static parseYear(rawDate) {
+        const wikidataMatch = rawDate.match(/\+?(\d{4})-/);
+        if (wikidataMatch) return parseInt(wikidataMatch[1]);
+        const yearMatch = rawDate.match(/(\d{4})/);
+        return yearMatch ? parseInt(yearMatch[1]) : null;
+    }
+
+    // The file URL without Commons' utm_* query string.
+    static filePath(url) {
+        return (url || '').split('?')[0];
+    }
+
+    static stripHtml(html) {
+        if (!html) return '';
+        return new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
+    }
+
+    // Public domain means the file's license says so (CC0 or a public
+    // domain mark) or the artwork itself is marked out of copyright and is
+    // old enough for that to hold everywhere.
+    static isPublicDomain(metadata) {
+        const strip = WikimediaCommons.stripHtml;
+        const rawDate = strip(metadata.DateTimeOriginal?.value) || strip(metadata.DateTime?.value) || '';
+        const year = WikimediaCommons.parseYear(rawDate);
+        const licenseShortName = metadata.LicenseShortName?.value || '';
+        const licenseUrl = metadata.LicenseUrl?.value || '';
+        const copyrightStatus = (metadata.Copyrighted?.value || '').toLowerCase();
+        const publicDomainLicenses = ['CC0', 'Public domain', 'PD', 'PDM'];
+        const isArtworkPublicDomain = copyrightStatus.includes('false') || copyrightStatus.includes('public domain');
+        const hasCompatibleLicense = publicDomainLicenses.some(license =>
+            licenseShortName.includes(license) || licenseUrl.includes('publicdomain')
+        );
+        const isOldEnough = year && year < 1928;
+        return (isArtworkPublicDomain || hasCompatibleLicense) && (isOldEnough || hasCompatibleLicense);
     }
 
     getRandomUrl() {
@@ -1067,32 +1203,32 @@ class WikimediaCommons extends Museum {
         return `${this.endPoint}?action=query&format=json&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=50&gsroffset=${offset}&prop=imageinfo&iiprop=url|extmetadata|size&origin=*`;
     }
 
-    async formatData(data) {
+    async formatData(data, { publicDomainOnly = false } = {}) {
         try {
             if (!data.query || !data.query.pages) return { imgPath: '' };
             const pages = Object.values(data.query.pages);
-            const imagesOnly = pages.filter(page => {
+            let imagesOnly = pages.filter(page => {
                 if (!page.imageinfo || !page.imageinfo[0]) return false;
                 const info = page.imageinfo[0];
                 const hasUrl = info.url;
-                const isImageType = info.url && info.url.match(/\.(jpg|jpeg|png)$/i);
+                // Commons appends tracking parameters to file URLs, so test
+                // the path, not the whole URL.
+                const isImageType = info.url && /\.(jpg|jpeg|png)$/i.test(WikimediaCommons.filePath(info.url));
                 const hasSize = info.width && info.height;
                 const goodSize = info.width >= 400 && info.height >= 400;
                 const notTooBig = info.width <= 5000 && info.height <= 5000;
                 return hasUrl && isImageType && hasSize && goodSize && notTooBig;
             });
+            if (publicDomainOnly) {
+                imagesOnly = imagesOnly.filter(page =>
+                    WikimediaCommons.isPublicDomain(page.imageinfo[0].extmetadata || {}));
+            }
             if (imagesOnly.length === 0) return { imgPath: '' };
             
             const randomPage = imagesOnly[Math.floor(Math.random() * imagesOnly.length)];
             const imageInfo = randomPage.imageinfo[0];
             const metadata = imageInfo.extmetadata || {};
-            
-            const stripHtml = (html) => {
-                if (!html) return '';
-                const tmp = document.createElement('div');
-                tmp.innerHTML = html;
-                return tmp.textContent || tmp.innerText || '';
-            };
+            const stripHtml = WikimediaCommons.stripHtml;
             
             let rawTitle = stripHtml(metadata.ObjectName?.value) || 
                         stripHtml(metadata.ImageDescription?.value) || 
@@ -1109,36 +1245,22 @@ class WikimediaCommons extends Museum {
             const rawDate = stripHtml(metadata.DateTimeOriginal?.value) || stripHtml(metadata.DateTime?.value) || '';
             
             let displayDate = rawDate;
-            let year = null;
-            const wikidataMatch = rawDate.match(/\+?(\d{4})-/);
-            if (wikidataMatch) {
-                year = parseInt(wikidataMatch[1]);
+            const year = WikimediaCommons.parseYear(rawDate);
+            if (year && /\+?\d{4}-/.test(rawDate)) {
                 displayDate = year.toString();
             } else {
                 const yearMatch = rawDate.match(/(\d{4})/);
                 if (yearMatch) {
-                    year = parseInt(yearMatch[1]);
                     displayDate = rawDate;
                 }
             }
             
             const description = stripHtml(metadata.ImageDescription?.value) || '';
             const filename = randomPage.title.replace('File:', '');
-            const licenseShortName = metadata.LicenseShortName?.value || '';
-            const licenseUrl = metadata.LicenseUrl?.value || '';
-            const copyrightStatus = metadata.Copyrighted?.value || '';
-            const publicDomainLicenses = ['CC0', 'Public domain', 'PD', 'PDM'];
-            const isArtworkPublicDomain = copyrightStatus.toLowerCase().includes('false') || 
-                                        copyrightStatus.toLowerCase().includes('public domain');
-            const hasCompatibleLicense = publicDomainLicenses.some(license => 
-                licenseShortName.includes(license) || licenseUrl.includes('publicdomain')
-            );
-            const isOldEnough = year && year < 1928;
-            const isPublicDomain = (isArtworkPublicDomain || hasCompatibleLicense) && 
-                                (isOldEnough || hasCompatibleLicense);
+            const isPublicDomain = WikimediaCommons.isPublicDomain(metadata);
             
             return {
-                imgPath: imageInfo.url,
+                imgPath: WikimediaCommons.filePath(imageInfo.url),
                 artistCulture: artist.substring(0, 200),
                 title: title.substring(0, 200),
                 nationality: '',
